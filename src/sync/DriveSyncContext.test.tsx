@@ -30,6 +30,7 @@ import {
   renewGoogle,
   uploadDriveSnapshot,
   GoogleReconnectRequiredError,
+  GoogleAuthError,
   GoogleDriveHttpError,
   type DriveSnapshot,
 } from "./google";
@@ -160,6 +161,28 @@ beforeEach(async () => {
 });
 
 describe("login e sincronização automática", () => {
+  it("reports the classified Google login failure without the provider message", async () => {
+    vi.mocked(connectGoogle).mockRejectedValueOnce(
+      new GoogleAuthError("private provider detail", "popup_failed_to_open"),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Entrar com Google para sincronizar",
+      }),
+    );
+    await waitFor(() =>
+      expect(reportClientError).toHaveBeenCalledWith(
+        "drive",
+        "drive_sync_failed",
+        "google_connect",
+        undefined,
+        "popup_failed_to_open",
+      ),
+    );
+  });
+
   it("aguarda a primeira leitura do Drive antes de liberar novos registros", async () => {
     let finishList!: (snapshots: DriveSnapshot[]) => void;
     vi.mocked(listDriveSnapshots).mockReturnValue(

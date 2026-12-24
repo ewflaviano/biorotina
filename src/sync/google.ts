@@ -3,6 +3,7 @@ import {
   validateAnthropometrics,
   type AppData,
 } from "../domain/data";
+import type { GoogleAuthFailureReason } from "../observability/client";
 
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.appdata";
 const IDENTITY_SCOPES = "openid email";
@@ -28,7 +29,7 @@ interface GoogleIdentity {
         scope: string;
         ux_mode: "popup";
         callback: (response: { code?: string; error?: string }) => void;
-        error_callback: () => void;
+        error_callback: (error: { type?: string }) => void;
       }): CodeClient;
     };
   };
@@ -51,7 +52,12 @@ export function preloadGoogleIdentity(): Promise<void> {
       script.async = true;
       script.onload = () => resolve();
       script.onerror = () =>
-        reject(new Error("Não foi possível carregar o login Google."));
+        reject(
+          new GoogleAuthError(
+            "Não foi possível carregar o login Google.",
+            "identity_script_load_failed",
+          ),
+        );
       document.head.append(script);
     }).catch((error: unknown) => {
       scriptPromise = null;
@@ -71,6 +77,45 @@ export interface GoogleAccount {
 }
 
 export class GoogleReconnectRequiredError extends Error {}
+
+export class GoogleAuthError extends Error {
+  constructor(
+    message: string,
+    readonly reason: GoogleAuthFailureReason,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
+
+async function fetchGoogleAuth(
+  path: string,
+  init: RequestInit,
+): Promise<Response> {
+  try {
+    return await fetch(API + path, init);
+  } catch {
+    throw new GoogleAuthError(
+      "Não foi possível conectar ao Google. Tente novamente.",
+      "auth_network_failed",
+    );
+  }
+}
+
+function invalidAuthResponse(message: string, status: number): GoogleAuthError {
+  return new GoogleAuthError(message, "auth_response_invalid", status);
+}
+
+async function readAuthResponse(
+  response: Response,
+  message: string,
+): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    throw invalidAuthResponse(message, response.status);
+  }
+}
 
 export class GoogleDriveHttpError extends Error {
   constructor(
@@ -165,7 +210,7 @@ async function authorizeCode(
   const code = LOCAL_MODE
     ? `local-test-user-${LOCAL_TEST_USER}`
     : await requestGoogleCode(clientId, scope);
-  const response = await fetch(`${API}/api/auth/google/exchange`, {
+  const response = await fetchGoogleAuth("/api/auth/google/exchange", {
     method: "POST",
     credentials: "include",
     cache: "no-store",
@@ -184,9 +229,12 @@ async function authorizeCode(
       typeof failure.error === "string"
         ? failure.error
         : "Não foi possível manter a conexão com o Google. Tente conectar novamente.";
-    throw new Error(message);
+    throw new GoogleAuthError(message, "auth_http_failed", response.status);
   }
-  const payload: unknown = await response.json();
+  const payload = await readAuthResponse(
+    response,
+    "Resposta de conexão inválida.",
+  );
   if (
     !payload ||
     typeof payload !== "object" ||
@@ -201,9 +249,12 @@ async function authorizeCode(
     !("driveAuthorized" in payload) ||
     typeof payload.driveAuthorized !== "boolean"
   )
-    throw new Error("Resposta de conexão inválida.");
+    throw invalidAuthResponse("Resposta de conexão inválida.", response.status);
   if (expected && payload.id !== expected.id)
-    throw new Error("Selecione a mesma conta Google para ativar o Drive.");
+    throw new GoogleAuthError(
+      "Selecione a mesma conta Google para ativar o Drive.",
+      "account_mismatch",
+    );
   return {
     id: payload.id,
     email: payload.email,
@@ -220,7 +271,10 @@ async function requestGoogleCode(
   await preloadGoogleIdentity();
   const oauth2 = window.google?.accounts.oauth2;
   if (!oauth2)
-    throw new Error("O login Google não está disponível neste navegador.");
+    throw new GoogleAuthError(
+      "O login Google não está disponível neste navegador.",
+      "identity_unavailable",
+    );
   return new Promise<string>((resolve, reject) => {
     try {
       oauth2
@@ -228,18 +282,47 @@ async function requestGoogleCode(
           client_id: clientId,
           scope,
           ux_mode: "popup",
-          callback: (response) =>
-            response.code
-              ? resolve(response.code)
-              : reject(new Error("Não foi possível conectar ao Google.")),
-          error_callback: () =>
+          callback: (response) => {
+            if (response.error || !response.code) {
+              let reason: GoogleAuthFailureReason = "oauth_missing_code";
+              if (response.error === "access_denied")
+                reason = "oauth_access_denied";
+              else if (response.error === "interaction_required")
+                reason = "oauth_interaction_required";
+              else if (response.error) reason = "oauth_error";
+              reject(
+                new GoogleAuthError(
+                  "Não foi possível conectar ao Google.",
+                  reason,
+                ),
+              );
+              return;
+            }
+            resolve(response.code);
+          },
+          error_callback: (error) => {
+            const reason =
+              error?.type === "popup_failed_to_open"
+                ? "popup_failed_to_open"
+                : error?.type === "popup_closed"
+                  ? "popup_closed"
+                  : "popup_unknown";
             reject(
-              new Error("A janela do Google foi fechada. Tente novamente."),
-            ),
+              new GoogleAuthError(
+                "A janela do Google foi fechada. Tente novamente.",
+                reason,
+              ),
+            );
+          },
         })
         .requestCode();
-    } catch (cause) {
-      reject(cause);
+    } catch {
+      reject(
+        new GoogleAuthError(
+          "Não foi possível conectar ao Google.",
+          "identity_init_failed",
+        ),
+      );
     }
   });
 }
@@ -258,12 +341,20 @@ export async function renewGoogle(
   const previous = readStoredAccount();
   if (!previous) return null;
   if (previous.driveAuthorized === false) return previous;
-  const response = await fetch(`${API}/api/auth/drive-token`, {
+  const response = await fetchGoogleAuth("/api/auth/drive-token", {
     credentials: "include",
     cache: "no-store",
   });
-  if (!response.ok) throw new Error("Conecte novamente sua conta Google.");
-  const result: unknown = await response.json();
+  if (!response.ok)
+    throw new GoogleAuthError(
+      "Conecte novamente sua conta Google.",
+      "auth_http_failed",
+      response.status,
+    );
+  const result = await readAuthResponse(
+    response,
+    "Resposta de sessão inválida.",
+  );
   if (
     !result ||
     typeof result !== "object" ||
@@ -272,7 +363,7 @@ export async function renewGoogle(
     !("expiresIn" in result) ||
     typeof result.expiresIn !== "number"
   )
-    throw new Error("Resposta de sessão inválida.");
+    throw invalidAuthResponse("Resposta de sessão inválida.", response.status);
   return {
     ...previous,
     token: result.accessToken,

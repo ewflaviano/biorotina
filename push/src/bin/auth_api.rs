@@ -7,6 +7,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use biorotina_push::observability;
 use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -216,6 +217,11 @@ fn valid_scopes(scopes: &str) -> bool {
     requested.contains(&"openid") && requested.iter().all(|scope| ALLOWED_SCOPES.contains(scope))
 }
 
+fn auth_failure(operation: &'static str, code: &'static str, status: StatusCode) -> StatusCode {
+    observability::error("auth_api", operation, code, Some(status.as_u16()));
+    status
+}
+
 async fn exchange(
     State(app): State<App>,
     headers: HeaderMap,
@@ -231,7 +237,11 @@ async fn exchange(
         || input.code.len() > 4096
     {
         return response(
-            StatusCode::FORBIDDEN,
+            auth_failure(
+                "exchange",
+                "exchange_request_rejected",
+                StatusCode::FORBIDDEN,
+            ),
             json!({"error":"Origem não autorizada."}),
             org,
             &app,
@@ -255,7 +265,11 @@ async fn exchange(
             Ok(v) => v,
             Err(_) => {
                 return response(
-                    StatusCode::BAD_GATEWAY,
+                    auth_failure(
+                        "exchange",
+                        "google_token_response_invalid",
+                        StatusCode::BAD_GATEWAY,
+                    ),
                     json!({"error":"Resposta inválida do Google."}),
                     org,
                     &app,
@@ -263,14 +277,19 @@ async fn exchange(
                 )
             }
         },
-        _ => {
+        failure => {
+            let (code, upstream) = match failure {
+                Ok(response) => ("google_token_rejected", Some(response.status().as_u16())),
+                Err(_) => ("google_token_network_failed", None),
+            };
+            observability::error_with_upstream("auth_api", "exchange", code, Some(401), upstream);
             return response(
                 StatusCode::UNAUTHORIZED,
                 json!({"error":"O Google não autorizou a conexão."}),
                 org,
                 &app,
                 None,
-            )
+            );
         }
     };
     let identity = match app
@@ -284,7 +303,11 @@ async fn exchange(
             Ok(v) => v,
             Err(_) => {
                 return response(
-                    StatusCode::BAD_GATEWAY,
+                    auth_failure(
+                        "exchange",
+                        "google_identity_response_invalid",
+                        StatusCode::BAD_GATEWAY,
+                    ),
                     json!({"error":"Identidade Google inválida."}),
                     org,
                     &app,
@@ -292,14 +315,19 @@ async fn exchange(
                 )
             }
         },
-        _ => {
+        failure => {
+            let (code, upstream) = match failure {
+                Ok(response) => ("google_identity_rejected", Some(response.status().as_u16())),
+                Err(_) => ("google_identity_network_failed", None),
+            };
+            observability::error_with_upstream("auth_api", "exchange", code, Some(401), upstream);
             return response(
                 StatusCode::UNAUTHORIZED,
                 json!({"error":"Não foi possível confirmar a conta Google."}),
                 org,
                 &app,
                 None,
-            )
+            );
         }
     };
     if identity.aud != app.client_id
@@ -311,7 +339,11 @@ async fn exchange(
         || !valid_scopes(&tokens.scope)
     {
         return response(
-            StatusCode::UNAUTHORIZED,
+            auth_failure(
+                "exchange",
+                "google_identity_or_scope_rejected",
+                StatusCode::UNAUTHORIZED,
+            ),
             json!({"error":"A conta Google não corresponde à autorização."}),
             org,
             &app,
@@ -346,7 +378,11 @@ async fn exchange(
         .join(" ");
     if tokens.refresh_token.is_none() && old_refresh.is_none() {
         return response(
-            StatusCode::CONFLICT,
+            auth_failure(
+                "exchange",
+                "google_refresh_token_missing",
+                StatusCode::CONFLICT,
+            ),
             json!({"error":"O Google não forneceu uma autorização duradoura. Revogue a autorização antiga da Biorotina na Conta Google e conecte novamente."}),
             org,
             &app,
@@ -369,7 +405,11 @@ async fn exchange(
         .is_err()
     {
         return response(
-            StatusCode::SERVICE_UNAVAILABLE,
+            auth_failure(
+                "exchange",
+                "account_storage_failed",
+                StatusCode::SERVICE_UNAVAILABLE,
+            ),
             json!({"error":"Não foi possível guardar a sessão."}),
             org,
             &app,
@@ -390,7 +430,11 @@ async fn exchange(
         .is_err()
     {
         return response(
-            StatusCode::SERVICE_UNAVAILABLE,
+            auth_failure(
+                "exchange",
+                "session_storage_failed",
+                StatusCode::SERVICE_UNAVAILABLE,
+            ),
             json!({"error":"Não foi possível guardar a sessão."}),
             org,
             &app,
@@ -411,7 +455,13 @@ async fn refreshed(
     headers: &HeaderMap,
     drive_only: bool,
 ) -> Result<(Value, String), StatusCode> {
-    let raw = session_cookie(headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let raw = session_cookie(headers).ok_or_else(|| {
+        auth_failure(
+            "refresh",
+            "session_cookie_missing",
+            StatusCode::UNAUTHORIZED,
+        )
+    })?;
     let key = session_key(raw);
     let item = app
         .db
@@ -420,9 +470,15 @@ async fn refreshed(
         .key("pk", A::S(key))
         .send()
         .await
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|_| {
+            auth_failure(
+                "refresh",
+                "session_storage_failed",
+                StatusCode::SERVICE_UNAVAILABLE,
+            )
+        })?
         .item
-        .ok_or(StatusCode::UNAUTHORIZED)?;
+        .ok_or_else(|| auth_failure("refresh", "session_missing", StatusCode::UNAUTHORIZED))?;
     let get = |key: &str| item.get(key).and_then(|v| v.as_s().ok());
     let expires = item
         .get("ttl")
@@ -431,9 +487,19 @@ async fn refreshed(
         .unwrap_or(0);
     let remaining = expires - Utc::now().timestamp();
     if remaining <= 0 {
-        return Err(StatusCode::UNAUTHORIZED);
+        return Err(auth_failure(
+            "refresh",
+            "session_expired",
+            StatusCode::UNAUTHORIZED,
+        ));
     }
-    let account_pk = get("accountKey").ok_or(StatusCode::UNAUTHORIZED)?;
+    let account_pk = get("accountKey").ok_or_else(|| {
+        auth_failure(
+            "refresh",
+            "session_account_missing",
+            StatusCode::UNAUTHORIZED,
+        )
+    })?;
     let account = app
         .db
         .get_item()
@@ -441,20 +507,36 @@ async fn refreshed(
         .key("pk", A::S(account_pk.to_owned()))
         .send()
         .await
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|_| {
+            auth_failure(
+                "refresh",
+                "account_storage_failed",
+                StatusCode::SERVICE_UNAVAILABLE,
+            )
+        })?
         .item
-        .ok_or(StatusCode::UNAUTHORIZED)?;
+        .ok_or_else(|| auth_failure("refresh", "account_missing", StatusCode::UNAUTHORIZED))?;
     let scopes = account
         .get("scopes")
         .and_then(|v| v.as_s().ok())
         .map_or("", |value| value.as_str());
     if drive_only && !scopes.split_whitespace().any(|v| v == DRIVE_SCOPE) {
-        return Err(StatusCode::FORBIDDEN);
+        return Err(auth_failure(
+            "refresh",
+            "drive_scope_missing",
+            StatusCode::FORBIDDEN,
+        ));
     }
     let refresh = account
         .get("refreshToken")
         .and_then(|v| v.as_s().ok())
-        .ok_or(StatusCode::UNAUTHORIZED)?;
+        .ok_or_else(|| {
+            auth_failure(
+                "refresh",
+                "google_refresh_token_missing",
+                StatusCode::UNAUTHORIZED,
+            )
+        })?;
     let result = app
         .client
         .post("https://oauth2.googleapis.com/token")
@@ -466,7 +548,13 @@ async fn refreshed(
         ])
         .send()
         .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        .map_err(|_| {
+            auth_failure(
+                "refresh",
+                "google_token_network_failed",
+                StatusCode::BAD_GATEWAY,
+            )
+        })?;
     if result.status() == StatusCode::BAD_REQUEST {
         let _ = app
             .db
@@ -475,16 +563,42 @@ async fn refreshed(
             .key("pk", A::S(account_pk.to_owned()))
             .send()
             .await;
+        observability::error_with_upstream(
+            "auth_api",
+            "refresh",
+            "google_refresh_rejected",
+            Some(401),
+            Some(result.status().as_u16()),
+        );
         return Err(StatusCode::UNAUTHORIZED);
     }
     if !result.status().is_success() {
+        observability::error_with_upstream(
+            "auth_api",
+            "refresh",
+            "google_refresh_http_failed",
+            Some(502),
+            Some(result.status().as_u16()),
+        );
         return Err(StatusCode::BAD_GATEWAY);
     }
-    let tokens: Value = result.json().await.map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let tokens: Value = result.json().await.map_err(|_| {
+        auth_failure(
+            "refresh",
+            "google_token_response_invalid",
+            StatusCode::BAD_GATEWAY,
+        )
+    })?;
     let token = tokens
         .get("access_token")
         .and_then(Value::as_str)
-        .ok_or(StatusCode::BAD_GATEWAY)?;
+        .ok_or_else(|| {
+            auth_failure(
+                "refresh",
+                "google_token_response_invalid",
+                StatusCode::BAD_GATEWAY,
+            )
+        })?;
     let expires_in = tokens
         .get("expires_in")
         .and_then(Value::as_i64)
