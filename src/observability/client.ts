@@ -16,6 +16,23 @@ export type ErrorCode =
   | "feedback_failed"
   | "network_failed"
   | "response_invalid";
+export type GoogleAuthFailureReason =
+  | "identity_script_load_failed"
+  | "identity_unavailable"
+  | "identity_init_failed"
+  | "popup_failed_to_open"
+  | "popup_closed"
+  | "popup_unknown"
+  | "oauth_access_denied"
+  | "oauth_interaction_required"
+  | "oauth_error"
+  | "oauth_missing_code"
+  | "auth_network_failed"
+  | "auth_http_failed"
+  | "auth_response_invalid"
+  | "account_mismatch"
+  | "local_account_failed"
+  | "unknown";
 export type ErrorOperation =
   | "app_runtime"
   | "app_render"
@@ -80,6 +97,7 @@ export function reportClientError(
   code: ErrorCode,
   operation: ErrorOperation,
   status?: number,
+  reason?: GoogleAuthFailureReason,
 ): void {
   if (
     !apiBase ||
@@ -105,6 +123,7 @@ export function reportClientError(
         ? "production"
         : "development",
     status: safeStatus,
+    reason,
   };
   const key = JSON.stringify(payload);
   const now = Date.now();

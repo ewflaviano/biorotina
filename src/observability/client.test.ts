@@ -78,4 +78,35 @@ describe("private error reporting", () => {
       environment: "development",
     });
   });
+  it("includes the fixed Google authorization reason only after consent", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetcher);
+    const { reportClientError } = await import("./client");
+    reportClientError(
+      "drive",
+      "drive_sync_failed",
+      "google_connect",
+      undefined,
+      "popup_closed",
+    );
+    expect(fetcher).not.toHaveBeenCalled();
+    localStorage.setItem("biorotina.analytics.consent.v1", "accepted");
+    reportClientError(
+      "drive",
+      "drive_sync_failed",
+      "google_connect",
+      undefined,
+      "popup_closed",
+    );
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({
+      source: "drive",
+      code: "drive_sync_failed",
+      operation: "google_connect",
+      screen: "alimentacao",
+      environment: "development",
+      reason: "popup_closed",
+    });
+  });
 });

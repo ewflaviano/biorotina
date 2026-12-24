@@ -51,6 +51,25 @@ não sejam 401, `status` registra apenas o número da resposta; `operation`
 mostra se a falha ocorreu ao listar, baixar ou enviar o backup. Não é um log
 de sucesso: ausência de evento não comprova sincronização concluída.
 
+Nas operações `google_connect`, `google_reconnect`, `google_authorize_drive`
+e `google_restore_session`, o campo opcional `reason` distingue janela
+bloqueada (`popup_failed_to_open`), janela fechada (`popup_closed`), recusa
+OAuth (`oauth_access_denied`), interação necessária, falha/indisponibilidade
+da biblioteca, código OAuth ausente ou inválido, falha de rede, resposta HTTP
+ou JSON inválido, conta diferente e falha ao abrir dados locais. Motivos não
+reconhecidos recebem um código fixo genérico. Quando há resposta HTTP da API de
+login, o campo `status` contém seu número. O motivo e o status jamais incluem
+mensagens, códigos de autorização, e-mails, identificadores ou tokens. Os
+eventos continuam sujeitos ao consentimento e à deduplicação por minuto.
+Para investigar a issue #108, filtrar `operation=google_connect` ou
+`google_restore_session` e agrupar por `operation,reason,status` no CloudWatch;
+eventos de versões antigas podem não conter `reason`.
+No grupo `authApi`, as operações `exchange` e `refresh` também escrevem
+`code` fixo quando a API rejeita a solicitação ou falha ao validar a identidade,
+obter os tokens ou persistir/renovar a sessão. O `upstream_status` distingue o
+HTTP do Google do status devolvido pela Biorotina; nenhuma resposta bruta é
+registrada. Esses eventos operacionais não contêm identificadores de conta.
+
 Para investigar erros de análise, consultar o grupo
 `/aws/lambda/biorotina-dev-billingApi` e filtrar por `operation=analyze`.
 `gemini_status` inclui somente o código HTTP do upstream; `gemini_timeout` separa

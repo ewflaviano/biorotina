@@ -17,6 +17,7 @@ import { mergeAppData } from "./merge";
 import {
   reportClientError,
   type ErrorOperation,
+  type GoogleAuthFailureReason,
 } from "../observability/client";
 import {
   authorizeGoogleDrive,
@@ -36,8 +37,24 @@ import {
   type DriveSnapshot,
   type GoogleAccount,
   GoogleReconnectRequiredError,
+  GoogleAuthError,
   GoogleDriveHttpError,
 } from "./google";
+
+function reportGoogleAuthFailure(
+  code: "drive_sync_failed" | "drive_reconnect_required",
+  operation: ErrorOperation,
+  cause: unknown,
+  fallback: GoogleAuthFailureReason = "unknown",
+): void {
+  reportClientError(
+    "drive",
+    code,
+    operation,
+    cause instanceof GoogleAuthError ? cause.status : undefined,
+    cause instanceof GoogleAuthError ? cause.reason : fallback,
+  );
+}
 
 function hasLocalContent(data: AppData): boolean {
   return (
@@ -185,9 +202,10 @@ export function DriveSyncProvider({
                 setStatus("authorization-needed");
                 return;
               }
-            } catch {
+            } catch (cause) {
               throw new GoogleReconnectRequiredError(
                 "A conexão com o Google expirou. Conecte novamente para sincronizar.",
+                { cause },
               );
             }
           }
@@ -289,14 +307,25 @@ export function DriveSyncProvider({
         if (accountRef.current?.id === connected.id)
           setInitialSyncAccountId(connected.id);
       } catch (cause) {
-        reportClientError(
-          "drive",
+        if (
+          phase === "google_reconnect" &&
           cause instanceof GoogleReconnectRequiredError
-            ? "drive_reconnect_required"
-            : "drive_sync_failed",
-          phase,
-          cause instanceof GoogleDriveHttpError ? cause.status : undefined,
-        );
+        ) {
+          reportGoogleAuthFailure(
+            "drive_reconnect_required",
+            phase,
+            cause.cause,
+          );
+        } else {
+          reportClientError(
+            "drive",
+            cause instanceof GoogleReconnectRequiredError
+              ? "drive_reconnect_required"
+              : "drive_sync_failed",
+            phase,
+            cause instanceof GoogleDriveHttpError ? cause.status : undefined,
+          );
+        }
         const description =
           cause instanceof Error
             ? cause.message
@@ -320,6 +349,7 @@ export function DriveSyncProvider({
     if (!googleClientId || accountRef.current || !hasRememberedGoogleAccount())
       return;
     let cancelled = false;
+    let sessionRestored = false;
     renewal.current ??= renewGoogle(googleClientId);
     void renewal.current
       .then(async (restored) => {
@@ -328,6 +358,7 @@ export function DriveSyncProvider({
           setStatus("reconnect-required");
           return;
         }
+        sessionRestored = true;
         await switchScope(restored.id);
         rememberGoogleAccount(restored);
         accountRef.current = restored;
@@ -335,11 +366,12 @@ export function DriveSyncProvider({
         if (restored.driveAuthorized === false)
           setStatus("authorization-needed");
       })
-      .catch(() => {
-        reportClientError(
-          "drive",
+      .catch((cause: unknown) => {
+        reportGoogleAuthFailure(
           "drive_reconnect_required",
           "google_restore_session",
+          cause,
+          sessionRestored ? "local_account_failed" : "unknown",
         );
         if (!cancelled && !accountRef.current) {
           setMessage("Toque em Entrar para reconectar sua conta Google.");
@@ -363,10 +395,12 @@ export function DriveSyncProvider({
     const reconnecting = Boolean(
       reconnectRequired.current || hasRememberedGoogleAccount(),
     );
+    let connectionEstablished = false;
     try {
       const connected = reconnecting
         ? await reconnectGoogle(googleClientId, accountRef.current ?? undefined)
         : await connectGoogle(googleClientId);
+      connectionEstablished = true;
       await switchScope(connected.id);
       rememberGoogleAccount(connected);
       reconnectRequired.current = false;
@@ -380,10 +414,11 @@ export function DriveSyncProvider({
       setInitialSyncAccountId(null);
       setDrivePermissionPrompt(connected.driveAuthorized === false);
     } catch (cause) {
-      reportClientError(
-        "drive",
+      reportGoogleAuthFailure(
         reconnecting ? "drive_reconnect_required" : "drive_sync_failed",
         reconnecting ? "google_reconnect" : "google_connect",
+        cause,
+        connectionEstablished ? "local_account_failed" : "unknown",
       );
       setError(
         cause instanceof Error
@@ -414,7 +449,11 @@ export function DriveSyncProvider({
       setBusy(false);
       await syncAccount(authorized);
     } catch (cause) {
-      reportClientError("drive", "drive_sync_failed", "google_authorize_drive");
+      reportGoogleAuthFailure(
+        "drive_sync_failed",
+        "google_authorize_drive",
+        cause,
+      );
       setError(
         cause instanceof Error
           ? cause.message

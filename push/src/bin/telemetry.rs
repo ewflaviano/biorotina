@@ -33,6 +33,27 @@ enum Code {
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
+enum GoogleAuthFailureReason {
+    IdentityScriptLoadFailed,
+    IdentityUnavailable,
+    IdentityInitFailed,
+    PopupFailedToOpen,
+    PopupClosed,
+    PopupUnknown,
+    OauthAccessDenied,
+    OauthInteractionRequired,
+    OauthError,
+    OauthMissingCode,
+    AuthNetworkFailed,
+    AuthHttpFailed,
+    AuthResponseInvalid,
+    AccountMismatch,
+    LocalAccountFailed,
+    Unknown,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 enum Operation {
     AppRuntime,
     AppRender,
@@ -105,6 +126,7 @@ struct ClientError {
     screen: Screen,
     environment: Environment,
     status: Option<u16>,
+    reason: Option<GoogleAuthFailureReason>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -206,6 +228,24 @@ async fn record(Json(event): Json<ClientError>) -> StatusCode {
     {
         return StatusCode::BAD_REQUEST;
     }
+    if event.reason.is_some()
+        && (!matches!(event.source, Source::Drive)
+            || !matches!(
+                event.operation,
+                Some(
+                    Operation::GoogleConnect
+                        | Operation::GoogleReconnect
+                        | Operation::GoogleAuthorizeDrive
+                        | Operation::GoogleRestoreSession
+                )
+            )
+            || !matches!(
+                event.code,
+                Code::DriveSyncFailed | Code::DriveReconnectRequired
+            ))
+    {
+        return StatusCode::BAD_REQUEST;
+    }
     eprintln!(
         "{}",
         json!({
@@ -218,6 +258,7 @@ async fn record(Json(event): Json<ClientError>) -> StatusCode {
             "screen": event.screen,
             "environment": event.environment,
             "status": event.status,
+            "reason": event.reason,
         })
     );
     StatusCode::NO_CONTENT
@@ -479,5 +520,41 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(record(Json(feedback)).await, StatusCode::NO_CONTENT);
+    }
+    #[tokio::test]
+    async fn google_auth_reason_accepts_only_fixed_values_and_google_operations() {
+        let base = json!({
+            "source":"drive", "code":"drive_sync_failed", "operation":"google_connect",
+            "screen":"home", "environment":"production", "reason":"popup_closed"
+        });
+        assert_eq!(
+            record(Json(serde_json::from_value(base.clone()).unwrap())).await,
+            StatusCode::NO_CONTENT
+        );
+
+        let mut unknown = base.clone();
+        unknown["reason"] = json!("private-provider-detail");
+        assert!(serde_json::from_value::<ClientError>(unknown).is_err());
+
+        for (field, value) in [
+            ("operation", "drive_list"),
+            ("source", "photo"),
+            ("code", "network_failed"),
+        ] {
+            let mut invalid = base.clone();
+            invalid[field] = json!(value);
+            assert_eq!(
+                record(Json(serde_json::from_value(invalid).unwrap())).await,
+                StatusCode::BAD_REQUEST
+            );
+        }
+
+        let mut http = base;
+        http["reason"] = json!("auth_http_failed");
+        http["status"] = json!(409);
+        assert_eq!(
+            record(Json(serde_json::from_value(http).unwrap())).await,
+            StatusCode::NO_CONTENT
+        );
     }
 }
