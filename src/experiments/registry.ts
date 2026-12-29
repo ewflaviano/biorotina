@@ -1,4 +1,15 @@
 export const experimentRegistry = {
+  "meal-ai-trial-discovery": {
+    assignment: "browser",
+    description:
+      "Destaca a oferta gratuita de análise de refeições na tela inicial.",
+    owner: "Biorotina",
+    issue: 164,
+    revision: 1,
+    reviewBy: "2027-01-05",
+    removeWhen:
+      "Promover ou remover após sete dias de avaliação; interromper se a oferta divergir do saldo ou prejudicar o diário manual.",
+  },
   "food-description-ai": {
     assignment: "browser",
     description:

@@ -11,6 +11,7 @@ import {
 import { Link, useLocation } from "react-router-dom";
 import { useMemo, useState } from "react";
 import { DayPicker } from "../components/DayPicker";
+import { TrialDiscoveryCard } from "../components/TrialDiscoveryCard";
 import { dailyRecordAreas } from "../components/dailyRecordAreas";
 import {
   inputDecimal,
@@ -98,19 +99,10 @@ export function DashboardPage() {
         }
         description="Escolha uma área para registrar e acompanhar sua rotina. Seus dados ficam neste navegador."
       />
-      {totalRecords(data) === 0 && (
-        <section className="panel" aria-labelledby="free-diary-title">
-          <h2 id="free-diary-title">Seu diário é gratuito</h2>
-          <p>
-            Registre sua rotina manualmente, sem assinatura. A análise de
-            refeições com IA é opcional e tem um teste grátis com sua conta
-            Google.
-          </p>
-          <Link className="button secondary" to="/alimentacao">
-            Conhecer o teste de IA
-          </Link>
-        </section>
-      )}
+      <TrialDiscoveryCard
+        emptyDiary={totalRecords(data) === 0}
+        hasUsedMealAi={data.meals.some((meal) => meal.photoAssisted)}
+      />
       {demoEnabled && (
         <section
           className="panel experiment-demo"

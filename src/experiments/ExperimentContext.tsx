@@ -34,6 +34,7 @@ interface ExperimentValue {
   ready: boolean;
   betaTester: boolean;
   setBetaTester: (enabled: boolean) => boolean;
+  assigned: (key: ExperimentKey) => boolean;
   enabled: (key: ExperimentKey) => boolean;
   recordUse: (key: ExperimentKey) => void;
   recordExposure: (key: ExperimentKey) => boolean;
@@ -45,6 +46,7 @@ const disabledExperiments: ExperimentValue = {
   ready: true,
   betaTester: false,
   setBetaTester: () => false,
+  assigned: () => false,
   enabled: () => false,
   recordUse: () => undefined,
   recordExposure: () => false,
@@ -148,6 +150,10 @@ export function ExperimentProvider({ children }: { children: ReactNode }) {
     },
     [state, accountId, betaTester],
   );
+  const assigned = useCallback(
+    (key: ExperimentKey) => assignmentFor(key) !== undefined,
+    [assignmentFor],
+  );
   const enabled = useCallback(
     (key: ExperimentKey) => assignmentFor(key)?.arm === "experiment",
     [assignmentFor],
@@ -221,6 +227,7 @@ export function ExperimentProvider({ children }: { children: ReactNode }) {
           state.betaTester === betaTester,
         betaTester,
         setBetaTester,
+        assigned,
         enabled,
         recordUse,
         recordExposure,
