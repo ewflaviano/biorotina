@@ -376,6 +376,9 @@ h3 {
   border-color: var(--color-border);
   cursor: not-allowed;
 }
+.trial-discovery-card {
+  margin-bottom: 12px;
+}
 .dashboard-shortcuts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

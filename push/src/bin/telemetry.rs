@@ -164,6 +164,7 @@ enum Experiment {
     FoodHistoryNextDayShortcut,
     FoodDailyCalories,
     FoodDescriptionAi,
+    MealAiTrialDiscovery,
     MobileNavMealPriority,
     CalorieBalanceDaily,
     InitialSyncBeforeEntry,
@@ -313,6 +314,7 @@ mod tests {
             "food-history-next-day-shortcut",
             "food-daily-calories",
             "food-description-ai",
+            "meal-ai-trial-discovery",
             "calorie-balance-daily",
         ] {
             let mut metric = valid.clone();
@@ -461,6 +463,7 @@ mod tests {
             "food-history-next-day-shortcut",
             "food-daily-calories",
             "food-description-ai",
+            "meal-ai-trial-discovery",
             "calorie-balance-daily",
         ] {
             let mut value = base.clone();

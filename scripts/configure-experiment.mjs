@@ -44,6 +44,7 @@ if (
     "food-history-next-day-shortcut",
     "food-daily-calories",
     "food-description-ai",
+    "meal-ai-trial-discovery",
     "mobile-nav-meal-priority",
     "calorie-balance-daily",
     "initial-sync-before-entry",
