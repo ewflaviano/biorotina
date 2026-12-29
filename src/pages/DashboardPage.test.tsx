@@ -11,7 +11,7 @@ vi.mock("../state/AppDataContext", () => ({
   useAppData: () => ({ data: state.data }),
 }));
 vi.mock("../experiments/ExperimentContext", () => ({
-  useExperiment: () => ({ enabled: () => false }),
+  useExperiment: () => ({ assigned: () => false, enabled: () => false }),
   useExperimentExposure: () => undefined,
 }));
 

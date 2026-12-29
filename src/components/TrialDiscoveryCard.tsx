@@ -31,6 +31,7 @@ export function TrialDiscoveryCard({
   const accountId = drive?.account?.id ?? null;
   const token = drive?.account?.token;
   const canOffer =
+    experiment.assigned(key) &&
     !hasUsedMealAi &&
     Boolean(drive?.available) &&
     (!accountId || Boolean(token));

@@ -12,6 +12,7 @@ import { TrialDiscoveryCard } from "./TrialDiscoveryCard";
 
 const state = vi.hoisted(() => ({
   variant: true,
+  assigned: true,
   description: true,
   account: null as { id: string; token: string } | null,
   recordUse: vi.fn(),
@@ -23,6 +24,7 @@ vi.mock("../sync/DriveSyncContext", () => ({
 }));
 vi.mock("../experiments/ExperimentContext", () => ({
   useExperiment: () => ({
+    assigned: () => state.assigned,
     enabled: (key: string) =>
       key === "meal-ai-trial-discovery" ? state.variant : state.description,
     recordUse: state.recordUse,
@@ -80,6 +82,7 @@ function renderCard(emptyDiary = false, hasUsedMealAi = false) {
 
 beforeEach(() => {
   state.variant = true;
+  state.assigned = true;
   state.description = true;
   state.account = null;
   publicOffer(offer);
@@ -87,6 +90,16 @@ beforeEach(() => {
 });
 
 describe("descoberta das análises grátis na tela inicial", () => {
+  it("não consulta a oferta se o experimento não estiver configurado", () => {
+    state.assigned = false;
+    state.variant = false;
+    renderCard(true);
+    expect(getTrialConfig).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("link", { name: "Conhecer o teste de IA" }),
+    ).toBeInTheDocument();
+  });
+
   it("mantém a oferta explícita mesmo depois de criar registros manuais", async () => {
     const user = userEvent.setup();
     renderCard();
