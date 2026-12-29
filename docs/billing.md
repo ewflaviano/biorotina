@@ -70,8 +70,9 @@ O experimento `meal-ai-trial-discovery` (#164) destaca na tela inicial a
 oferta gratuita vigente mesmo após registros manuais, antes da primeira
 refeição assistida por IA. Para visitantes, usa a oferta pública; para contas
 conectadas, usa o saldo confirmado e oculta o destaque após início do teste,
-vencimento, assinatura ou consumo de uma análise. A chamada leva ao registro
-de Refeições e os dois braços medem a exposição elegível e o clique consentidos.
+vencimento, assinatura ou consumo de uma análise. A chamada leva ao registro de Refeições e os dois braços medem a exposição
+elegível e o clique consentidos. **Agora não** dispensa o convite neste
+navegador, sem alterar a cota nem o acesso à IA em Refeições.
 
 Depois do login, saldo e vencimento vêm do estado da conta. A tela de assinatura
 mostra o acesso atual antes da oferta paga e distingue teste disponível,

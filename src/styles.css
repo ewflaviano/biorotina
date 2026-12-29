@@ -379,6 +379,15 @@ h3 {
 .trial-discovery-card {
   margin-bottom: 12px;
 }
+.trial-discovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.trial-discovery-actions .button {
+  flex: 1 0 auto;
+  padding-inline: 12px;
+}
 .dashboard-shortcuts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

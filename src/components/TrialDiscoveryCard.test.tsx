@@ -81,6 +81,7 @@ function renderCard(emptyDiary = false, hasUsedMealAi = false) {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   state.variant = true;
   state.assigned = true;
   state.description = true;
@@ -124,6 +125,52 @@ describe("descoberta das análises grátis na tela inicial", () => {
     ).toBeInTheDocument();
     expect(state.recordUse).toHaveBeenCalledWith("meal-ai-trial-discovery");
     expect(getPlanStatus).not.toHaveBeenCalled();
+  });
+
+  it("permite rejeitar o convite e respeita a escolha ao voltar à página", async () => {
+    const user = userEvent.setup();
+    const first = renderCard(true);
+    await screen.findByRole("link", { name: "Experimentar IA grátis" });
+    await user.click(screen.getByRole("button", { name: "Agora não" }));
+    expect(
+      screen.queryByRole("link", { name: "Experimentar IA grátis" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Seu diário é gratuito" }),
+    ).toBeInTheDocument();
+    expect(state.recordUse).not.toHaveBeenCalled();
+    expect(state.exposure).toHaveBeenLastCalledWith(
+      "meal-ai-trial-discovery",
+      false,
+    );
+
+    first.unmount();
+    vi.mocked(getTrialConfig).mockClear();
+    state.account = { id: "account-1", token: "synthetic" };
+    renderCard(true);
+    expect(getTrialConfig).not.toHaveBeenCalled();
+    expect(getPlanStatus).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("link", { name: "Experimentar IA grátis" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("respeita a rejeição mesmo quando o experimento volta ao controle", async () => {
+    const user = userEvent.setup();
+    const first = renderCard(true);
+    await screen.findByRole("link", { name: "Experimentar IA grátis" });
+    await user.click(screen.getByRole("button", { name: "Agora não" }));
+    first.unmount();
+
+    state.variant = false;
+    state.assigned = false;
+    renderCard(true);
+    expect(
+      screen.getByRole("heading", { name: "Seu diário é gratuito" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Conhecer o teste de IA" }),
+    ).not.toBeInTheDocument();
   });
 
   it("usa o saldo da conta conectada, sem prometer a oferta pública", async () => {

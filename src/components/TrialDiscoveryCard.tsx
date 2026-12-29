@@ -13,6 +13,15 @@ import {
 import { useOptionalDriveSync } from "../sync/DriveSyncContext";
 
 const key = "meal-ai-trial-discovery";
+const dismissedKey = "biorotina:meal-ai-trial-dismissed";
+
+function wasDismissed(): boolean {
+  try {
+    return localStorage.getItem(dismissedKey) === "1";
+  } catch {
+    return false;
+  }
+}
 
 interface AvailableOffer {
   accountId: string | null;
@@ -30,7 +39,9 @@ export function TrialDiscoveryCard({
   const drive = useOptionalDriveSync();
   const accountId = drive?.account?.id ?? null;
   const token = drive?.account?.token;
+  const [dismissed, setDismissed] = useState(wasDismissed);
   const canOffer =
+    !dismissed &&
     experiment.assigned(key) &&
     !hasUsedMealAi &&
     Boolean(drive?.available) &&
@@ -82,6 +93,15 @@ export function TrialDiscoveryCard({
     if (offer) experiment.recordUse(key);
   };
 
+  function dismiss() {
+    setDismissed(true);
+    try {
+      localStorage.setItem(dismissedKey, "1");
+    } catch {
+      // The invitation can be dismissed even when browser storage is unavailable.
+    }
+  }
+
   if (enabled && offer) {
     return (
       <section
@@ -110,10 +130,19 @@ export function TrialDiscoveryCard({
           Sem cartão ou cobrança automática. Seu diário manual continua
           gratuito.
         </p>
-        <Link className="button primary" to="/alimentacao" onClick={recordUse}>
-          <Sparkles size={18} aria-hidden="true" />
-          Experimentar IA grátis
-        </Link>
+        <div className="trial-discovery-actions">
+          <Link
+            className="button primary"
+            to="/alimentacao"
+            onClick={recordUse}
+          >
+            <Sparkles size={18} aria-hidden="true" />
+            Experimentar IA grátis
+          </Link>
+          <button className="button secondary" type="button" onClick={dismiss}>
+            Agora não
+          </button>
+        </div>
       </section>
     );
   }
@@ -125,9 +154,10 @@ export function TrialDiscoveryCard({
       <p>
         Registre sua rotina manualmente, sem assinatura.
         {!enabled &&
+          !dismissed &&
           " A análise de refeições com IA é opcional e tem um teste grátis com sua conta Google."}
       </p>
-      {!enabled && (
+      {!enabled && !dismissed && (
         <Link
           className="button secondary"
           to="/alimentacao"
